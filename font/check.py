@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import build
 from fontTools.ttLib import TTFont
@@ -15,13 +17,14 @@ from fontTools.ttLib import TTFont
 FONT = os.path.join(build.OUT, "RemedyEmoji.ttf")
 
 
-def digest():
-    return hashlib.sha256(open(FONT, "rb").read()).hexdigest()
+def digest(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def main():
-    art = json.load(open(build.ART, encoding="utf-8"))["glyphs"]
-    listing = json.load(open(os.path.join(build.OUT, "RemedyEmoji.json"), encoding="utf-8"))["glyphs"]
+    art = json.loads(Path(build.ART).read_text(encoding="utf-8"))["glyphs"]
+    listing = json.loads((Path(build.OUT) / "RemedyEmoji.json").read_text(encoding="utf-8"))["glyphs"]
     font = TTFont(FONT)
     cmap = font.getBestCmap()
     colr = font["COLR"].table
@@ -52,10 +55,14 @@ def main():
         assert name not in names or cmap.get(code) in painted, f"{name} lost its private use code point U+{code:X}"
     assert all(build.PUA_START <= c <= 0xFFFFD for c in private.values()), "outside private use plane 15"
 
-    # The font in the repository is what the art builds, byte for byte.
-    before = digest()
-    build.main()
-    assert digest() == before, "fonts/RemedyEmoji.ttf is not what the art builds: commit the rebuilt font"
+    # Compare a fresh build without modifying the checked-in files.
+    with TemporaryDirectory() as temp:
+        out = Path(temp)
+        codepoints = out / "codepoints.txt"
+        build.main(out=out, codepoints=codepoints)
+        for name in ("RemedyEmoji.ttf", "RemedyEmoji.woff2", "RemedyEmoji.json"):
+            assert digest(Path(build.OUT) / name) == digest(out / name), f"fonts/{name} differs from the rebuilt file"
+        assert digest(build.CODEPOINTS) == digest(codepoints), "font/codepoints.txt differs from the rebuilt file"
     print(f"ok: {len(listing)} glyphs, {toned} with tones, {ligatures} sequences, {os.path.getsize(FONT)} bytes")
 
 

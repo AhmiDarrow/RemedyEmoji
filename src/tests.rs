@@ -217,6 +217,41 @@ fn a_bad_sheet_leaves_the_library_untouched() {
 }
 
 #[test]
+fn sheets_reuse_existing_art_and_commit_palette_changes_atomically() {
+    let mut library = Library::default();
+    library.add_sheet(
+        "color accent #123456\npart mark\n fill $accent\n circle 32 32 10\nemoji original U+1F600\n use mark",
+        "base",
+    ).unwrap();
+    let original = library.get(1).unwrap().shapes.clone();
+    assert!(library.add_sheet(
+        "color accent #fff\nemoji copy\n use mark\nemoji duplicate U+1F600\n use copy",
+        "invalid",
+    ).is_err());
+    assert!(library.by_name("copy").is_none());
+    library.add_sheet(
+        "emoji mark\n fill $accent\n circle 32 32 16\nemoji copy\n use mark\nemoji toned\n fill $skin\n circle 32 32 10",
+        "overlay",
+    ).unwrap();
+    assert_eq!(library.by_name("copy").unwrap().shapes, original);
+    assert_eq!(library.by_name("mark").unwrap().shapes[0].paint, Paint::Solid(Color::rgb(0x12, 0x34, 0x56)));
+    assert!(library.by_name("toned").unwrap().tones);
+    assert_eq!(library.resolve("\u{1F600}"), Some((1, 0)));
+}
+
+#[test]
+fn invalid_gradient_keeps_the_compositing_canvas_finite() {
+    let mut glyph = lib().by_name("grinning").unwrap().clone();
+    let color = Color::rgb(255, 0, 0);
+    glyph.shapes[0].paint = Paint::Linear {
+        from: color, to: color, x1: f32::NAN, y1: 0.0, x2: 0.0, y2: 0.0,
+    };
+    let mut canvas = vec![[0.0; 4]; 32 * 32];
+    render_into(&mut canvas, 32, &glyph, 0, 1.0, 0.0, 0.0);
+    assert!(canvas.iter().flatten().all(|value| value.is_finite()));
+}
+
+#[test]
 fn rendering_is_clamped() {
     let g = lib().by_name("grinning").unwrap();
     assert_eq!(render(g, 0, 0).width, 1);

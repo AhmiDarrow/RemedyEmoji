@@ -37,6 +37,9 @@ fn resolve(c: Color, tone: u8) -> [f32; 4] {
 }
 
 fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    if t.is_nan() {
+        return a;
+    }
     let t = t.clamp(0.0, 1.0);
     [
         a[0] + (b[0] - a[0]) * t,
@@ -134,6 +137,8 @@ fn add_span(cov: &mut [f32], a: f32, b: f32, amount: f32) {
 /// Draw `glyph` over a premultiplied float canvas of `px` by `px` pixels.
 /// The glyph is scaled by `scale` around the canvas centre and moved by
 /// (`dx`, `dy`) pixels, which lets a caller animate or compose.
+/// The canvas uses the clamped edge as its row stride. A zero edge, an
+/// undersized buffer or a non-finite transform leaves the canvas untouched.
 pub fn render_into(canvas: &mut [[f32; 4]], px: u32, glyph: &Glyph, tone: u8, scale: f32, dx: f32, dy: f32) {
     let px = px.min(MAX_RENDER_PX) as usize;
     if px == 0 || canvas.len() < px * px {
@@ -142,6 +147,9 @@ pub fn render_into(canvas: &mut [[f32; 4]], px: u32, glyph: &Glyph, tone: u8, sc
     let unit = px as f32 / CANVAS * scale;
     let off_x = px as f32 * (1.0 - scale) / 2.0 + dx;
     let off_y = px as f32 * (1.0 - scale) / 2.0 + dy;
+    if unit == 0.0 || !unit.is_finite() || !off_x.is_finite() || !off_y.is_finite() {
+        return;
+    }
     let mut edges: Vec<Edge> = Vec::new();
     let mut crossings: Vec<(f32, i32)> = Vec::new();
     let mut cov = vec![0.0f32; px];
@@ -157,7 +165,7 @@ pub fn render_into(canvas: &mut [[f32; 4]], px: u32, glyph: &Glyph, tone: u8, sc
                 let (p, q) = (contour[i], contour[(i + 1) % n]);
                 let (ax, ay) = (p[0] * unit + off_x, p[1] * unit + off_y);
                 let (bx, by) = (q[0] * unit + off_x, q[1] * unit + off_y);
-                if (ay - by).abs() < 1e-6 {
+                if !ax.is_finite() || !ay.is_finite() || !bx.is_finite() || !by.is_finite() || (ay - by).abs() < 1e-6 {
                     continue;
                 }
                 let (x0, y0, x1, y1, dir) = if ay < by { (ax, ay, bx, by, 1) } else { (bx, by, ax, ay, -1) };
@@ -294,7 +302,7 @@ fn die_cut(art: &[[f32; 4]], px: usize) -> Vec<[f32; 4]> {
     out
 }
 
-/// Draw a glyph with no sticker border, whatever its kind.
+/// Draw a glyph with no sticker border. The edge is clamped to `1..=MAX_RENDER_PX`.
 pub fn render_plain(glyph: &Glyph, px: u32, tone: u8) -> Image {
     let px = px.clamp(1, MAX_RENDER_PX);
     let mut canvas = vec![[0.0f32; 4]; (px * px) as usize];
@@ -303,6 +311,7 @@ pub fn render_plain(glyph: &Glyph, px: u32, tone: u8) -> Image {
 }
 
 /// Draw a glyph as a square image `px` pixels on a side.
+/// The edge is clamped to `1..=MAX_RENDER_PX`. Stickers gain a border at 48 pixels and above.
 pub fn render(glyph: &Glyph, px: u32, tone: u8) -> Image {
     let px = px.clamp(1, MAX_RENDER_PX);
     let mut canvas = vec![[0.0f32; 4]; (px * px) as usize];

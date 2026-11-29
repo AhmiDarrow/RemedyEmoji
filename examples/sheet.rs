@@ -8,7 +8,9 @@
 
 use std::process::ExitCode;
 
-use remedy_emoji::{render, Kind, Library};
+use remedy_emoji::{builtin, render, Kind, Library, MAX_RENDER_PX, TONES};
+
+const USAGE: &str = "usage: sheet out.png [--px N] [--cols N] [--light] [--kind emoji|sticker|part|all] [--only category] [--tone 0..5] [files.fsa ...]";
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -85,71 +87,69 @@ impl Sheet {
 }
 
 fn main() -> ExitCode {
+    match make_sheet() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn make_sheet() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let Some(out_path) = args.next() else {
-        eprintln!("usage: sheet out.png [--px N] [--cols N] [--light] [--kind emoji|sticker|all] [--only category] [--tone N] [files.fsa ...]");
-        return ExitCode::FAILURE;
-    };
-    let (mut px, mut cols, mut light, mut kind, mut only, mut tone) = (64usize, 10usize, false, "emoji".to_string(), None, 0u8);
+    let out_path = args.next().ok_or(USAGE)?;
+    if matches!(out_path.as_str(), "--help" | "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let (mut px, mut cols, mut light, mut kind, mut only, mut tone) = (64usize, 10usize, false, Some(Kind::Emoji), None, 0u8);
     let mut files = Vec::new();
     while let Some(a) = args.next() {
+        let mut value = || args.next().filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{a} requires a value"));
         match a.as_str() {
-            "--px" => px = args.next().and_then(|v| v.parse().ok()).unwrap_or(64),
-            "--cols" => cols = args.next().and_then(|v| v.parse().ok()).unwrap_or(10),
-            "--tone" => tone = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+            "--px" => px = value()?.parse().map_err(|_| "--px requires a nonnegative integer")?,
+            "--cols" => cols = value()?.parse().ok().filter(|n| *n > 0).ok_or("--cols requires a positive integer")?,
+            "--tone" => tone = value()?.parse().ok().filter(|n| *n < TONES).ok_or("--tone requires a number from 0 to 5")?,
             "--light" => light = true,
-            "--kind" => kind = args.next().unwrap_or_default(),
-            "--only" => only = args.next(),
+            "--kind" => kind = match value()?.as_str() {
+                "emoji" => Some(Kind::Emoji),
+                "sticker" => Some(Kind::Sticker),
+                "part" => Some(Kind::Part),
+                "all" => None,
+                other => return Err(format!("unknown glyph kind '{other}'")),
+            },
+            "--only" => only = Some(value()?),
+            _ if a.starts_with('-') => return Err(format!("unknown option '{a}'")),
             _ => files.push(a),
         }
     }
-    let px = px.clamp(16, 512);
+    let px = px.clamp(16, MAX_RENDER_PX as usize);
+    let mut custom = Library::new();
     let lib = if files.is_empty() {
-        let mut lib = Library::new();
-        for (name, src) in remedy_emoji::builtin_sheets() {
-            if let Err(e) = lib.add_sheet(src, name) {
-                eprintln!("{e}");
-                return ExitCode::FAILURE;
-            }
-        }
-        lib
+        builtin()
     } else {
-        let mut lib = Library::new();
         for f in &files {
-            let src = match std::fs::read_to_string(f) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("{f}: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if let Err(e) = lib.add_sheet(&src, f) {
-                eprintln!("{e}");
-                return ExitCode::FAILURE;
-            }
+            let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            custom.add_sheet(&src, f).map_err(|e| e.to_string())?;
         }
-        lib
+        &custom
     };
     let shown: Vec<&remedy_emoji::Glyph> = lib
         .glyphs()
         .iter()
-        .filter(|g| match kind.as_str() {
-            "all" => true,
-            "sticker" => g.kind == Kind::Sticker,
-            "part" => g.kind == Kind::Part,
-            _ => g.kind == Kind::Emoji,
-        })
+        .filter(|g| kind.is_none_or(|kind| kind == g.kind))
         .filter(|g| only.as_deref().is_none_or(|c| g.category == c))
         .collect();
     if shown.is_empty() {
-        eprintln!("nothing to draw");
-        return ExitCode::FAILURE;
+        return Err("nothing to draw".into());
     }
     let pad = 10;
     let label_h = (px / 4).clamp(14, 26);
     let cell_w = (px + 30).max(96) + pad;
     let cell_h = px + label_h + pad;
-    // A column of small sizes beside each glyph shows how it reads in a chat line.
+    // A small preview beside each glyph shows how it reads in chat.
+    let cols = cols.min(shown.len());
     let rows = shown.len().div_ceil(cols);
     let width = cols * cell_w + pad;
     let height = rows * cell_h + pad;
@@ -171,10 +171,7 @@ fn main() -> ExitCode {
             sheet.blit(&img, x0 - pad / 2, y0 + px + 2, label_h);
         }
     }
-    if let Err(e) = std::fs::write(&out_path, png(width, height, &sheet.rgb)) {
-        eprintln!("{out_path}: {e}");
-        return ExitCode::FAILURE;
-    }
+    std::fs::write(&out_path, png(width, height, &sheet.rgb)).map_err(|e| format!("{out_path}: {e}"))?;
     println!("{} glyphs -> {out_path} ({width}x{height})", shown.len());
-    ExitCode::SUCCESS
+    Ok(())
 }

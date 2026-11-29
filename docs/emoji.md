@@ -1,11 +1,11 @@
 # Emoji and stickers
 
-Remedy Emoji is our own emoji and sticker set, first drawn for FreeSpeak. There is no emoji font and no third-party image set in the tree: every glyph is original art written as a small text file and drawn by the `remedy-emoji` crate.
+Remedy Emoji is our original emoji and sticker set, first drawn for FreeSpeak. Each glyph is written in the `.fsa` text format used by the Rust rasterizer and the color font build.
 
 The art lives in `art/`:
 
 - `parts.fsa` holds shared colours and reusable pieces (the face, eyes, a heart, a star).
-- `emoji/*.fsa` holds one sheet per picker category.
+- `emoji/*.fsa` holds emoji sheets with picker categories declared in the art.
 - `stickers/*.fsa` holds the built-in sticker pack.
 
 ## Why a text format
@@ -43,7 +43,7 @@ An emoji with a code point is sent as that Unicode character, so other apps and 
 
 ### Style
 
-Style applies to the shapes after it and resets at each header to a black fill and no stroke.
+Style applies to the shapes after it. Each glyph starts with a black fill, no stroke, and an identity transform.
 
 | Line | Meaning |
 | --- | --- |
@@ -98,7 +98,11 @@ emoji wink U+1F609 | flirt joke
 | Sticker source from another member | 8 KiB |
 | Shapes in one glyph | 600 |
 | Points in one glyph, after curves and outlines are flattened | 120,000 |
+| Shapes in a member sticker | 300 |
+| Flattened points in a member sticker | 30,000 |
 | Largest drawn edge | 512 pixels |
 | Line length | 4096 bytes |
 
-A sheet loads whole or not at all. A sticker from another member must hold exactly one sticker and can only `use` built-in art.
+`Library::add_sheet` applies a sheet only after the entire sheet parses successfully.
+Use `builtin().parse_sticker(source)` for a member sticker. It accepts exactly
+one sticker and resolves `use` against the receiving library.

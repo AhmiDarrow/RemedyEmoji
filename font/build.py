@@ -130,18 +130,19 @@ def read_codepoints():
     return table
 
 
-def write_codepoints(table):
-    with open(CODEPOINTS, "w", encoding="utf-8", newline="\n") as f:
+def write_codepoints(table, path):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("# Private use code points of the glyphs that have no Unicode one. A line is never\n")
         f.write("# changed or reused once it is here: text people already saved keeps its meaning.\n")
         for name, code in sorted(table.items(), key=lambda kv: kv[1]):
             f.write(f"{name} U+{code:X}\n")
 
 
-def main():
+def main(out=OUT, codepoints=CODEPOINTS):
     if not os.path.exists(ART):
         raise SystemExit("run first: cargo run --release --example export -- target/art.json")
-    art = json.load(open(ART, encoding="utf-8"))
+    with open(ART, encoding="utf-8") as source:
+        art = json.load(source)
     tones = art["tones"]
 
     # Private use code points for our own glyphs, in the order the sheets list them.
@@ -157,7 +158,7 @@ def main():
     for g in art["glyphs"]:
         if not g["chars"] and g["name"] not in private:
             private[g["name"]] = max([PUA_START - 1, *private.values()]) + 1
-    write_codepoints(private)
+    write_codepoints(private, codepoints)
 
     palette, palette_index = [], {}
 
@@ -333,13 +334,13 @@ def main():
     lines.append("} ccmp;")
     addOpenTypeFeaturesFromString(font, "\n".join(lines))
 
-    os.makedirs(OUT, exist_ok=True)
-    ttf = os.path.join(OUT, "RemedyEmoji.ttf")
+    os.makedirs(out, exist_ok=True)
+    ttf = os.path.join(out, "RemedyEmoji.ttf")
     font.save(ttf)
     web = TTFont(ttf)
     web.flavor = "woff2"
-    web.save(os.path.join(OUT, "RemedyEmoji.woff2"))
-    with open(os.path.join(OUT, "RemedyEmoji.json"), "w", encoding="utf-8", newline="\n") as f:
+    web.save(os.path.join(out, "RemedyEmoji.woff2"))
+    with open(os.path.join(out, "RemedyEmoji.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"family": FAMILY, "version": VERSION, "glyphs": listing}, f, ensure_ascii=False, indent=1)
         f.write("\n")
     points = sum(len(r) for o in outlines for r in o)

@@ -6,7 +6,7 @@
 
 Our own emoji and stickers: 1,670 emoji in 14 categories and 46 stickers, all original art.
 Every standard single emoji is drawn (1,386), plus 284 of our own.
-No emoji font and no third-party image set. First drawn for FreeSpeak.
+The same artwork powers the Rust renderer and the bundled color font. First drawn for FreeSpeak.
 
 Each glyph is a few lines of text in a small vector format (`.fsa`) and is drawn by the
 rasterizer in this crate. The crate has no dependencies.
@@ -14,7 +14,7 @@ rasterizer in this crate. The crate has no dependencies.
 - Nothing in a glyph is executed, and it cannot name a file or a URL.
 - No image decoder runs on a sticker that came from someone else: the reader has hard
   limits on source size, shapes and points.
-- A glyph draws sharply at any size, from a 20 pixel chat line to a 160 pixel sticker.
+- The rasterizer draws square images up to 512 pixels per side.
 - Six skin tones, chosen when drawing.
 
 ## Gallery
@@ -34,7 +34,7 @@ any time (see [The art](#the-art) below).
 
 There are three ways in, all from the same art.
 
-### The font (any app, any language)
+### The color font
 
 `fonts/RemedyEmoji.ttf` (and `.woff2` for the web) is a color font, family **Remedy Emoji**.
 
@@ -44,8 +44,7 @@ There are three ways in, all from the same art.
 - The 330 glyphs of our own (stickers included) are in the private use area, plane 15.
   Their code points are in `font/codepoints.txt` and never change once given.
 
-It is a COLRv1 font (layers with gradients). RemedyUI, Chrome, Edge, Firefox, Android and
-Windows 11 draw it; Safari and Apple's text system do not draw COLRv1 fonts yet.
+The font uses COLRv1 layers and gradients. It requires an app or browser with COLRv1 support.
 
 ### The list (pickers, search, shortcodes)
 
@@ -57,13 +56,13 @@ sticker), `category`, `keywords`, `text` (the characters to put in a string), `c
 
 ```toml
 [dependencies]
-remedy-emoji = { git = "https://github.com/AhmiDarrow/RemedyEmoji" }
+remedy-emoji = "0.1"
 ```
 
 ```rust
 let lib = remedy_emoji::builtin();
 if let Some(glyph) = lib.by_name("grinning") {
-    // 64 x 64 pixels, default skin tone; `image.rgba` is width * height * 4 bytes.
+    // 64 × 64 pixels, default skin tone, with straight RGBA bytes in row order.
     let image = remedy_emoji::render(glyph, 64, 0);
 }
 // Split a chat line into text and glyphs (Unicode emoji and `:name:` shortcodes).
@@ -77,7 +76,7 @@ arrives at run time; the font holds only the built-in set).
 ## The art
 
 - `art/parts.fsa`: shared colours and reusable pieces (the face, eyes, a heart, a star).
-- `art/emoji/*.fsa`: one sheet per picker category.
+- `art/emoji/*.fsa`: emoji sheets grouped into picker categories by their `category` headers.
 - `art/stickers/*.fsa`: the built-in sticker pack.
 
 The format is described in [docs/emoji.md](docs/emoji.md). To look at the art, draw a
@@ -89,19 +88,22 @@ cargo run --example sheet -- sheet.png --px 96 --cols 8
 
 ## Build and check
 
-Most sheets in `art/emoji/` are written by hand. Three are written by scripts in `art/`
-(`gen_shapes3.py` for the patterned symbols, `gen_animals2.py` for the four-legged animals);
-change those there and run the script.
+Most sheets in `art/emoji/` are written by hand. Edit patterned symbols in
+`art/gen_shapes3.py` and generated animals in `art/gen_animals2.py` or its
+`art/*_hand.fsa` inputs. Run the corresponding script to regenerate the sheets.
 
 After changing the art, rebuild the font and commit it with the art:
 
 ```
 cargo test
 cargo run --release --example export -- target/art.json
-python font/build.py && python font/check.py
+python font/build.py
+python font/check.py
 ```
 
-`build.py` needs fontTools, skia-pathops and brotli. The same art gives the same bytes.
+The font tools use Python 3.11 or later, fontTools, skia-pathops and brotli.
+After exporting the art, run `font/check.py` by itself to compare a fresh build against
+the committed TTF, WOFF2, picker JSON and private-use code point table.
 
 ## License
 

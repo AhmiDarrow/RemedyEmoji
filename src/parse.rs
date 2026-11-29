@@ -248,8 +248,8 @@ struct Sub {
 
 struct Builder<'l> {
     lib: &'l mut Library,
-    /// Read-only art a member's sticker may draw on. Its own source adds nothing to it.
-    base: Option<&'l Library>,
+    /// Previously loaded glyphs and colours available to the current source.
+    base: &'l Library,
     /// A sticker from a member: one sticker, no parts, a smaller budget.
     member: bool,
     category: String,
@@ -291,7 +291,7 @@ impl Builder<'_> {
                 .lib
                 .palette()
                 .get(name)
-                .or_else(|| self.base.and_then(|b| b.palette().get(name)))
+                .or_else(|| self.base.palette().get(name))
                 .copied()
                 .ok_or_else(|| format!("unknown colour ${name}"));
         }
@@ -503,8 +503,9 @@ impl Builder<'_> {
                 let source = self
                     .lib
                     .by_name(&part)
+                    .or_else(|| base.by_name(&part))
                     .or_else(|| self.lib.by_name(name))
-                    .or_else(|| base.and_then(|b| b.by_name(&part).or_else(|| b.by_name(name))))
+                    .or_else(|| base.by_name(name))
                     .ok_or_else(|| format!("use: '{name}' is not defined yet"))?;
                 // Refuse before copying, so a small source cannot make the reader do a lot of work.
                 let cost: usize = source.shapes.iter().flat_map(|s| s.contours.iter()).map(Vec::len).sum();
@@ -531,8 +532,11 @@ impl Builder<'_> {
         if glyph.shapes.is_empty() {
             return Err(format!("'{}' has no shapes", glyph.name));
         }
-        if self.base.is_some_and(|b| b.by_name(&glyph.name).is_some()) {
+        if self.base.by_name(&glyph.name).is_some() {
             return Err(format!("'{}' is already defined", glyph.name));
+        }
+        if !glyph.chars.is_empty() && self.base.by_chars.contains_key(&glyph.chars) {
+            return Err(format!("the characters of '{}' are already taken", glyph.name));
         }
         let skin = |c: &Color| c.skin != 0;
         glyph.tones = glyph.shapes.iter().any(|s| match &s.paint {
@@ -666,17 +670,17 @@ impl Builder<'_> {
     }
 }
 
-/// Add every glyph of `src` to `lib`. Returns how many were added.
-pub(crate) fn parse_sheet(lib: &mut Library, src: &str, origin: &str) -> Result<usize, ArtError> {
-    parse_with(lib, None, false, src, origin)
+/// Stage the glyphs and colours of `src`, resolving references against `base`.
+pub(crate) fn parse_sheet(pending: &mut Library, base: &Library, src: &str, origin: &str) -> Result<usize, ArtError> {
+    parse_with(pending, base, false, src, origin)
 }
 
 /// Read one member sticker into `scratch`, drawing on `base` without copying or changing it.
 pub(crate) fn parse_member_sticker(scratch: &mut Library, base: &Library, src: &str) -> Result<usize, ArtError> {
-    parse_with(scratch, Some(base), true, src, "sticker")
+    parse_with(scratch, base, true, src, "sticker")
 }
 
-fn parse_with(lib: &mut Library, base: Option<&Library>, member: bool, src: &str, origin: &str) -> Result<usize, ArtError> {
+fn parse_with(lib: &mut Library, base: &Library, member: bool, src: &str, origin: &str) -> Result<usize, ArtError> {
     let mut b = Builder {
         lib,
         base,

@@ -6,7 +6,21 @@
 //! image decoder ever touches a sticker that arrived over the network: a
 //! sticker is a short list of shapes with hard bounds on its size.
 //!
-//! See `docs/emoji.md` for the format.
+//! ```
+//! use remedy_emoji::{builtin, render, Seg};
+//!
+//! let library = builtin();
+//! let segments = library.segments("Nice 👍🏽");
+//! let [Seg::Text("Nice "), Seg::Glyph { index, tone, .. }] = segments.as_slice()
+//! else {
+//!     panic!("expected text followed by a glyph");
+//! };
+//! let image = render(library.get(*index).unwrap(), 32, *tone);
+//! assert_eq!(image.rgba.len(), 32 * 32 * 4);
+//! ```
+//!
+//! See the [FSA format guide](https://github.com/AhmiDarrow/RemedyEmoji/blob/main/docs/emoji.md)
+//! for authoring glyphs.
 
 mod font;
 mod parse;
@@ -116,13 +130,19 @@ pub enum Seg<'a> {
     Glyph { index: usize, tone: u8, src: &'a str },
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Library {
     glyphs: Vec<Glyph>,
     by_name: HashMap<String, usize>,
     by_chars: HashMap<String, usize>,
     first_chars: HashSet<char>,
     palette: HashMap<String, Color>,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 const SHEETS: &[(&str, &str)] = &[
@@ -192,26 +212,42 @@ pub fn tone_modifier(tone: u8) -> Option<char> {
 }
 
 impl Library {
+    /// Create an empty library with the standard skin colour names.
     pub fn new() -> Self {
-        let mut lib = Self::default();
-        for (name, skin) in [("skin", 1u8), ("skind", 2), ("skinl", 3)] {
-            let c = raster::tone_color(0, skin);
-            lib.palette.insert(name.to_string(), Color { skin, ..c });
-        }
+        let mut lib = Self::empty();
+        lib.palette = [("skin", 1), ("skind", 2), ("skinl", 3)]
+            .into_iter()
+            .map(|(name, skin)| (name.to_owned(), Color { skin, ..tone_color(0, skin) }))
+            .collect();
         lib
+    }
+
+    fn empty() -> Self {
+        Self {
+            glyphs: Vec::new(),
+            by_name: HashMap::new(),
+            by_chars: HashMap::new(),
+            first_chars: HashSet::new(),
+            palette: HashMap::new(),
+        }
     }
 
     /// Parse a sheet and add its glyphs. A sheet either loads whole or not at all.
     pub fn add_sheet(&mut self, src: &str, origin: &str) -> Result<usize, ArtError> {
-        let mut next = self.clone();
-        let added = parse::parse_sheet(&mut next, src, origin)?;
-        *self = next;
+        let mut pending = Self::empty();
+        let added = parse::parse_sheet(&mut pending, self, src, origin)?;
+        let offset = self.glyphs.len();
+        self.by_name.extend(pending.by_name.into_iter().map(|(name, index)| (name, offset + index)));
+        self.by_chars.extend(pending.by_chars.into_iter().map(|(chars, index)| (chars, offset + index)));
+        self.first_chars.extend(pending.first_chars);
+        self.glyphs.extend(pending.glyphs);
+        self.palette.extend(pending.palette);
         Ok(added)
     }
 
     /// Parse one sticker that came from another member. The source is small,
     /// holds exactly one sticker and no parts of its own, and may only `use`
-    /// built-in art.
+    /// art already present in this library.
     pub fn parse_sticker(&self, src: &str) -> Result<Glyph, ArtError> {
         let err = |message: &str| ArtError { origin: "sticker".into(), line: 0, message: message.into() };
         if src.len() > MAX_STICKER_SOURCE_BYTES {
@@ -219,7 +255,7 @@ impl Library {
         }
         // The sticker is read into an empty scratch library that can look at
         // this one but not change it, so nothing is copied per message.
-        let mut scratch = Library::default();
+        let mut scratch = Self::empty();
         parse::parse_member_sticker(&mut scratch, self, src)?;
         let mut fresh = scratch.glyphs;
         if fresh.len() != 1 || fresh[0].kind != Kind::Sticker {
@@ -290,7 +326,8 @@ impl Library {
         out
     }
 
-    /// Glyph indexes of one kind whose name or keywords contain every word of the query.
+    /// Glyph indexes of one kind whose name, category or keywords match every query word.
+    /// Query words are matched as case-insensitive substrings.
     pub fn search(&self, kind: Kind, query: &str) -> Vec<usize> {
         let words: Vec<String> = query.split_whitespace().map(|w| w.trim_matches(':').to_lowercase()).collect();
         self.glyphs
@@ -309,20 +346,24 @@ impl Library {
     }
 
     /// Up to `limit` emoji whose name starts with `prefix`, then those that
-    /// only contain it. For `:fi` completion in the composer.
+    /// contain it or have a keyword starting with it. Pass the prefix without
+    /// the opening colon.
     pub fn complete(&self, prefix: &str, limit: usize) -> Vec<usize> {
         let p = prefix.to_lowercase();
         let pool = || self.glyphs.iter().enumerate().filter(|(_, g)| g.kind == Kind::Emoji);
-        let mut out: Vec<usize> = pool().filter(|(_, g)| g.name.starts_with(&p)).map(|(i, _)| i).collect();
+        let mut out: Vec<usize> = pool()
+            .filter(|(_, g)| g.name.starts_with(&p))
+            .take(limit)
+            .map(|(i, _)| i)
+            .collect();
         for (i, g) in pool() {
             if out.len() >= limit {
                 break;
             }
-            if !out.contains(&i) && (g.name.contains(&p) || g.keywords.iter().any(|k| k.starts_with(&p))) {
+            if !g.name.starts_with(&p) && (g.name.contains(&p) || g.keywords.iter().any(|k| k.starts_with(&p))) {
                 out.push(i);
             }
         }
-        out.truncate(limit);
         out
     }
 
